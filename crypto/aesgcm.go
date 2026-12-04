@@ -5,6 +5,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdsa"
+	"crypto/hpke"
 
 	"crypto/elliptic"
 	"crypto/rand"
@@ -367,9 +368,14 @@ func secureWipe(data []byte) {
 }
 
 // KeyPair holds the generated key pair with secure cleanup
+//
+// PublicKey is two PEM blocks: the ECDSA P-256 key (ECIES), then the hybrid
+// key (HybridPEMType). PrivateKey is the ECDSA key alone; the hybrid private
+// key stays in the struct and is never serialized.
 type KeyPair struct {
 	PublicKey  []byte
 	PrivateKey []byte
+	hybrid     hpke.PrivateKey
 }
 
 // Cleanup securely wipes the key pair from memory
@@ -382,9 +388,12 @@ func (kp *KeyPair) Cleanup() {
 		secureWipe(kp.PublicKey)
 		kp.PublicKey = nil
 	}
+	kp.hybrid = nil
 }
 
-// GenerateKeyPair generates a new ECDSA key pair with secure memory handling
+// GenerateKeyPair generates a new ECDSA key pair with secure memory handling,
+// and a hybrid (ML-KEM-768 + P-256) key whose public half is appended to
+// PublicKey.
 func GenerateKeyPair() (*KeyPair, error) {
 	keyPair, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -414,8 +423,15 @@ func GenerateKeyPair() (*KeyPair, error) {
 	})
 	secureWipe(pubKeyBytes) // Clean up the temporary buffer
 
+	hybrid, hybridPEM, err := generateHybridKey()
+	if err != nil {
+		secureWipe(privKeyPEM)
+		return nil, err
+	}
+
 	return &KeyPair{
-		PublicKey:  pubKeyPEM,
+		PublicKey:  append(pubKeyPEM, hybridPEM...),
 		PrivateKey: privKeyPEM,
+		hybrid:     hybrid,
 	}, nil
 }
