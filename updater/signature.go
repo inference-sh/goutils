@@ -13,7 +13,6 @@ import (
 	"github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore-go/pkg/verify"
-	"golang.org/x/mod/semver"
 )
 
 // Release manifests are signed keyless with Sigstore. The release workflow
@@ -107,23 +106,11 @@ type Product struct {
 	// SignedSince is the first version whose manifest was published with a
 	// bundle. Only <version>/manifest.json of an older version, which a pin,
 	// rollback or `engine update vX` can still name, is accepted without
-	// one (Warnf reports it). The version is the one in the URL the client
+	// one, and only if its bytes are the ones recorded in presigned.txt
+	// (Warnf reports it). The version is the one in the URL the client
 	// chose, never one the manifest states. Channel heads (manifest.json,
 	// channels/canary.json) always need a bundle.
 	SignedSince string
-}
-
-// predatesSigning reports whether distPath is the manifest of a version
-// released before p's manifests were signed.
-func (p Product) predatesSigning(distPath string) bool {
-	if p.SignedSince == "" {
-		return false
-	}
-	version, file, ok := strings.Cut(distPath, "/")
-	if !ok || file != "manifest.json" || !semver.IsValid(version) {
-		return false
-	}
-	return semver.Compare(version, p.SignedSince) < 0
 }
 
 const (

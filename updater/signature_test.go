@@ -1,6 +1,9 @@
 package updater
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +17,7 @@ import (
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore-go/pkg/testing/ca"
 	"github.com/sigstore/sigstore-go/pkg/verify"
+	"golang.org/x/mod/semver"
 )
 
 const (
@@ -238,29 +242,56 @@ func TestEngineIdentityCannotSignCLI(t *testing.T) {
 	}
 }
 
-func TestUnsignedRefusedExceptBeforeSigning(t *testing.T) {
+// recordPresigned puts manifest in the frozen table as product's version for
+// the test.
+func recordPresigned(t *testing.T, product, version string, manifest []byte) {
+	t.Helper()
+	prev, had := presigned[product][version]
+	if presigned[product] == nil {
+		presigned[product] = map[string]string{}
+	}
+	sum := sha256.Sum256(manifest)
+	presigned[product][version] = hex.EncodeToString(sum[:])
+	t.Cleanup(func() {
+		if had {
+			presigned[product][version] = prev
+		} else {
+			delete(presigned[product], version)
+		}
+	})
+}
+
+func TestUnsignedRefusedExceptRecordedPreSigningManifests(t *testing.T) {
 	newFakeSigstore(t)
 	m := manifestJSON("", "u", goodSHA)
 
 	for _, tc := range []struct {
-		path   string
-		accept bool
+		path    string
+		version string // recorded in the frozen table as this version; "" for none
+		accept  bool
 	}{
-		{"/cli/manifest.json", false},
-		{"/cli/v1.29.9/manifest.json", false},
-		{"/cli/v1.30.0/manifest.json", false},
-		{"/cli/v1.29.8/manifest.json", true},
-		{"/cli/v1.2.0/manifest.json", true},
-		{"/cli/not-a-version/manifest.json", false},
-		{"/cli/v1.2.0/other.json", false},
-		{"/engine/manifest.json", false},
-		{"/engine/channels/canary.json", false},
-		{"/engine/v1.21.67-canary.0/manifest.json", false},
-		{"/engine/v1.21.67/manifest.json", false},
-		{"/engine/v1.21.66/manifest.json", true},
-		{"/engine/v1.21.66-canary.0/manifest.json", true},
+		{"/cli/manifest.json", "", false},
+		{"/cli/v1.29.9/manifest.json", "v1.29.9", false},
+		{"/cli/v1.30.0/manifest.json", "v1.30.0", false},
+		{"/cli/v1.29.8/manifest.json", "v1.29.8", true},
+		{"/cli/v1.2.0/manifest.json", "v1.2.0", true},
+		// Aikido 796582132 review: an old version's manifest rewritten on
+		// dist, or one never recorded, is refused.
+		{"/cli/v1.2.0/manifest.json", "", false},
+		{"/cli/v1.2.0/manifest.json", "v1.2.1", false},
+		{"/cli/not-a-version/manifest.json", "", false},
+		{"/cli/v1.2.0/other.json", "v1.2.0", false},
+		{"/engine/manifest.json", "", false},
+		{"/engine/channels/canary.json", "", false},
+		{"/engine/v1.21.67-canary.0/manifest.json", "v1.21.67-canary.0", false},
+		{"/engine/v1.21.67/manifest.json", "v1.21.67", false},
+		{"/engine/v1.21.66/manifest.json", "v1.21.66", true},
+		{"/engine/v1.21.66-canary.0/manifest.json", "v1.21.66-canary.0", true},
 	} {
-		t.Run(tc.path, func(t *testing.T) {
+		t.Run(tc.path+"/recorded="+tc.version, func(t *testing.T) {
+			if tc.version != "" {
+				recordPresigned(t, ProductFromURL("https://x"+tc.path), tc.version, m)
+			}
 			warns := captureWarnings(t)
 			url, hits := serve(t, tc.path, m, nil)
 			info, err := CheckVersion(url, "linux", "amd64", "v1.0.0")
@@ -287,6 +318,46 @@ func TestUnsignedRefusedExceptBeforeSigning(t *testing.T) {
 			t.Fatalf("cli refused although only engine requires signatures: %v", err)
 		}
 	})
+}
+
+// The shipped table holds the real engine v1.21.66 manifest: it installs
+// unsigned as published, and not once a byte of it changes.
+func TestShippedTableAcceptsOnlyThePublishedBytes(t *testing.T) {
+	newFakeSigstore(t)
+	captureWarnings(t)
+	real, err := os.ReadFile("testdata/engine-v1.21.66-manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	url, _ := serve(t, "/engine/v1.21.66/manifest.json", real, nil)
+	if _, err := CheckVersion(url, "linux", "amd64", "v1.0.0"); err != nil {
+		t.Fatalf("published v1.21.66 manifest refused: %v", err)
+	}
+	tampered := bytes.Replace(real, []byte("https://dist.inference.sh/"), []byte("https://evil.example.c/"), 1)
+	if bytes.Equal(tampered, real) {
+		t.Fatal("testdata has no dist URL to tamper with")
+	}
+	url, _ = serve(t, "/engine/v1.21.66/manifest.json", tampered, nil)
+	if _, err := CheckVersion(url, "linux", "amd64", "v1.0.0"); !errors.Is(err, ErrUnsigned) {
+		t.Fatalf("err = %v, want ErrUnsigned for a rewritten pre-signing manifest", err)
+	}
+}
+
+func TestPresignedTableIsBelowEachSigningFloor(t *testing.T) {
+	if len(presigned["cli"]) == 0 || len(presigned["engine"]) == 0 {
+		t.Fatal("frozen table is empty")
+	}
+	for product, versions := range presigned {
+		p, ok := Products[product]
+		if !ok {
+			t.Fatalf("table names unknown product %q", product)
+		}
+		for v := range versions {
+			if semver.Compare(v, p.SignedSince) >= 0 {
+				t.Fatalf("%s %s is at or above SignedSince %s", product, v, p.SignedSince)
+			}
+		}
+	}
 }
 
 func TestUnknownProductIsNotChecked(t *testing.T) {
