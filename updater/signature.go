@@ -439,3 +439,23 @@ func RunSelfCheck(args []string, binaryVersion string) (code int, ok bool) {
 	fmt.Printf("release manifest verified: product %s, version %s, at %s, signed by %s\n", args[2], binaryVersion, strings.Join(args[5:], " "), san)
 	return 0, true
 }
+
+// IsChannelHead reports whether manifestURL is a channel head of a product
+// in Products (manifest.json, channels/canary.json): a URL whose manifest
+// changes with every release, as opposed to one version's own manifest. A
+// signed head can be replayed, since every old head was signed too.
+func IsChannelHead(manifestURL string) bool {
+	p, ok := Products[ProductFromURL(manifestURL)]
+	if !ok {
+		return false
+	}
+	distPath := DistPathFromURL(manifestURL)
+	for _, c := range p.Channels {
+		for _, path := range c.Paths {
+			if !strings.Contains(path, VersionSegment) && path == distPath {
+				return true
+			}
+		}
+	}
+	return false
+}

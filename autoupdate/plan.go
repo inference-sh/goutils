@@ -4,13 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/inference-sh/goutils/updater"
+	"golang.org/x/mod/semver"
 )
 
 // ErrDevBuild is Prepare's answer for a binary that is not a release: a
 // local build would be replaced by whatever was last published.
 var ErrDevBuild = errors.New("this is a development build")
+
+// ErrDowngrade is Prepare's answer, with Config.Exact, when a channel head
+// (manifest.json, channels/canary.json) names a version older than the
+// running one. Every head ever published was signed, so a signature alone
+// does not stop dist from serving an old one; only a version's own manifest
+// (an explicit pin or rollback) may take a binary back.
+var ErrDowngrade = errors.New("the channel names an older version than the running one")
 
 // ErrManaged is Prepare's answer for a binary a package manager installed.
 // Replacing it would leave the manager's records wrong, so the update goes
@@ -67,6 +76,9 @@ func Prepare(cfg Config) (*Plan, error) {
 	available := info.UpdateAvailable
 	if cfg.Exact {
 		available = info.AvailableVersion != cfg.CurrentVersion
+		if available && downgradeRefused(cfg.ManifestURL, cfg.CurrentVersion, info.AvailableVersion) {
+			return nil, fmt.Errorf("%w: %s names %s, this is %s", ErrDowngrade, cfg.ManifestURL, info.AvailableVersion, cfg.CurrentVersion)
+		}
 	}
 	p := &Plan{
 		From:            cfg.CurrentVersion,
@@ -96,4 +108,28 @@ func (p *Plan) Install(ctx context.Context) error {
 		return fmt.Errorf("install %s: %w", p.To, err)
 	}
 	return nil
+}
+
+// downgradeRefused reports whether moving from current to the older target
+// read from manifestURL is a downgrade a channel head may not make. One
+// move down stays allowed: leaving a prerelease for a release of the same
+// major.minor line (v1.21.7-canary.1 to stable v1.21.6), which is how an
+// engine leaves canary. Leaving a canary for an older minor goes through
+// an explicit version instead.
+func downgradeRefused(manifestURL, current, target string) bool {
+	if !updater.IsChannelHead(manifestURL) || !updater.IsNewerVersion(current, target) {
+		return false
+	}
+	cur, tgt := vPrefixed(current), vPrefixed(target)
+	if semver.Prerelease(cur) != "" && semver.Prerelease(tgt) == "" && semver.MajorMinor(cur) == semver.MajorMinor(tgt) {
+		return false
+	}
+	return true
+}
+
+func vPrefixed(v string) string {
+	if strings.HasPrefix(v, "v") {
+		return v
+	}
+	return "v" + v
 }
