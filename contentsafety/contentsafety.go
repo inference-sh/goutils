@@ -74,6 +74,13 @@ const (
 		Exfiltration | Destructive | MeetingSecrets | Malicious
 )
 
+// SessionTokens rewrites bare inference.sh session and invite tokens (two
+// concatenated ULIDs, no prefix). Not in AllRules: INF-CRED-002 already
+// reports the shape there, and rewriting it is right only in output shared
+// with other people, such as served knowledge. It takes the last bit after
+// the tool-result families.
+const SessionTokens RuleSet = 1 << 15
+
 // Verb records which operations a rule is precise enough to drive.
 type Verb uint8
 
@@ -183,9 +190,19 @@ func replaceReporting(content string, pattern *regexp.Regexp, r *rule, findings 
 			Description: r.Description,
 			Match:       truncateMatch(s[loc[0]:loc[1]]),
 		})
+		if g := pattern.SubexpIndex(secretGroup); g > 0 && loc[2*g] >= 0 {
+			// Only the value is the secret: keep the label and delimiters
+			// around it, so token=X stays token=[REDACTED] and a JSON
+			// "token":"X" stays valid JSON.
+			return s[loc[0]:loc[2*g]] + r.Placeholder + s[loc[2*g+1]:loc[1]]
+		}
 		return r.Placeholder
 	})
 }
+
+// secretGroup names the part of a pattern that Clean replaces. A pattern
+// without it is replaced whole.
+const secretGroup = "secret"
 
 // MarshalFindings renders findings as JSON for logging. Returns "" for none.
 func MarshalFindings(findings []Finding) string {
