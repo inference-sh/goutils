@@ -109,7 +109,7 @@ func verifyFetched(manifestURL string, manifest []byte) (signed bool, err error)
 		return false, fmt.Errorf("failed to get manifest signature: %w", err)
 	}
 	if !found {
-		if p.Required && !p.predatesSigning(DistPathFromURL(manifestURL)) {
+		if p.Required && !p.predatesSigning(DistPathFromURL(manifestURL), manifest) {
 			return false, fmt.Errorf("%w: no %s", ErrUnsigned, bundleURL)
 		}
 		Warnf("release manifest %s is not signed; accepting it because it was released before signing began", manifestURL)
