@@ -51,6 +51,36 @@ func credentialRules() []rule {
 			Patterns: compilePatterns(`(?i)\bbearer\s+[0-9a-hjkmnp-tv-z]{52}\b`),
 		},
 		{
+			ID:          "INF-CRED-007",
+			Severity:    SeverityCritical,
+			Description: "inference.sh session or invite token in a token-labelled field",
+			Sets:        Credentials,
+			Verbs:       DetectOnly | CleanSafe,
+			Placeholder: redactedCredential,
+			// The INF-CRED-002 shape after a label that names it a token:
+			// magic-link and account-link URLs (#token=, ?token=), invite
+			// links, and "token": / session_token= fields in text. The label
+			// is the context the bare shape lacks. Only the value is replaced
+			// (the secret group), so a URL or a JSON document stays well formed.
+			Patterns: compilePatterns(`(?i)\b(?:\w*token|invite\w*|session\w*)["']?\s*[=:]\s*["']?(?P<secret>[0-9a-hjkmnp-tv-z]{52})\b`),
+		},
+		{
+			ID:          "INF-CRED-008",
+			Severity:    SeverityCritical,
+			Description: "inference.sh session or invite token in served content",
+			Sets:        SessionTokens,
+			Verbs:       CleanSafe,
+			Placeholder: redactedCredential,
+			// The bare INF-CRED-002 shape, narrowed to what id.GenerateID
+			// concatenations produce: each 26-character half is a ULID, whose
+			// first character is 0-7. Not in Credentials or AllRules, because
+			// a generic scrubber would corrupt the occasional base32 hash. A
+			// caller opts in where its output is shared with other people
+			// (served skills and knowledge), and there a live token is worth
+			// more to an attacker than the rare hash it might mask.
+			Patterns: compilePatterns(`\b[0-7][0-9a-hjkmnp-tv-z]{25}[0-7][0-9a-hjkmnp-tv-z]{25}\b`),
+		},
+		{
 			ID:          "INF-CRED-003",
 			Severity:    SeverityCritical,
 			Description: "Third-party provider credential",
