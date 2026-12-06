@@ -15,8 +15,10 @@
 //
 // Before EdDSA, socket tokens were HS256 JWTs signed with a secret the API and
 // every relay hold (Keys). Issue and Verify, and Verifier.LegacyHS256, are that
-// format, kept for the release in which relays accept both. The same shared
-// secret still signs the report tokens relays send the API (report.go).
+// format, kept for the release in which relays accept both. Report tokens, the
+// credential a relay sends the API, are signed with the relay's own Ed25519
+// key (ReportSigner, ReportVerifier); HS256 report tokens signed with the
+// shared secret are the legacy format.
 package sockettoken
 
 import (
