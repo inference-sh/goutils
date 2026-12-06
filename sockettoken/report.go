@@ -59,9 +59,11 @@ const ReportHeader = "X-Socket-Report-Token"
 // the other.
 const reportAudience = "inference.sh/socket-report"
 
-// IssueReportToken signs the credential a relay sends with its reports. The
-// subject is the relay's public URL; the API accepts a report only for
-// sockets it assigned to that relay.
+// IssueReportToken signs the credential a relay sends with its reports with
+// the shared HS256 secret: the legacy format, which any holder of the secret
+// can sign for any relay (see ReportSigner). The subject is the relay's
+// public URL; the API accepts a report only for sockets it assigned to that
+// relay.
 func IssueReportToken(keys Keys, relay string, ttl time.Duration) (string, error) {
 	if len(keys) == 0 {
 		return "", errors.New("no socket signing key configured")
@@ -69,26 +71,25 @@ func IssueReportToken(keys Keys, relay string, ttl time.Duration) (string, error
 	if relay == "" {
 		return "", errors.New("report token needs the relay's public URL")
 	}
-	now := time.Now()
-	t := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
-		Subject:   relay,
-		Audience:  jwt.ClaimStrings{reportAudience},
-		IssuedAt:  jwt.NewNumericDate(now),
-		ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
-	})
-	return t.SignedString(keys[0])
+	return newReportToken(jwt.SigningMethodHS256, relay, ttl).SignedString(keys[0])
 }
 
-// VerifyReportToken returns the public URL of the relay that signed raw.
+// VerifyReportToken returns the relay a legacy HS256 report token names.
+// It proves only that the signer holds the shared secret; ReportVerifier
+// binds the subject to the relay's own key.
 func VerifyReportToken(keys Keys, raw string) (relay string, err error) {
+	return verifyReport(raw, []string{jwt.SigningMethodHS256.Alg()}, keys.verification)
+}
+
+func verifyReport(raw string, methods []string, keyfunc jwt.Keyfunc) (string, error) {
 	parser := jwt.NewParser(
-		jwt.WithValidMethods([]string{"HS256"}),
+		jwt.WithValidMethods(methods),
 		jwt.WithAudience(reportAudience),
 		jwt.WithExpirationRequired(),
 		jwt.WithLeeway(leeway),
 	)
 	var c jwt.RegisteredClaims
-	if _, err := parser.ParseWithClaims(raw, &c, keys.verification); err != nil {
+	if _, err := parser.ParseWithClaims(raw, &c, keyfunc); err != nil {
 		return "", fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	if c.Subject == "" {
