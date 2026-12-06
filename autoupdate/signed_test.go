@@ -86,25 +86,19 @@ func TestUnsignedChannelManifestIsRefused(t *testing.T) {
 	}
 }
 
-// A version's own manifest published before signing began (no bundle, no
-// product) still installs, with a warning: a binary pinned at, or rolled
-// back to, an old release.
-func TestUnsignedPreSigningVersionStillInstalls(t *testing.T) {
-	warns := quietWarnings(t)
+// An old version's own manifest with no bundle installs only if it is the
+// manifest published for that version before signing began (the frozen
+// table in updater). One a compromised dist wrote is refused before anything
+// is downloaded. Acceptance of the recorded bytes is tested in updater.
+func TestUnsignedPreSigningVersionMustBeTheRecordedManifest(t *testing.T) {
+	quietWarnings(t)
 	url := releaseServerAt(t, "/cli/v1.1.0/manifest.json", "v1.1.0", []byte("new"))
 	self := writeSelf(t, t.TempDir())
-	p, err := Prepare(planConfig(url, "v1.0.0", self))
-	if err != nil {
-		t.Fatalf("Prepare: %v", err)
+	if _, err := Prepare(planConfig(url, "v1.0.0", self)); !errors.Is(err, updater.ErrUnsigned) {
+		t.Fatalf("Prepare err = %v, want ErrUnsigned", err)
 	}
-	if err := p.Install(t.Context()); err != nil {
-		t.Fatalf("Install: %v", err)
-	}
-	if b, _ := os.ReadFile(self); string(b) != "new" {
-		t.Fatalf("binary is %q, want the update", b)
-	}
-	if *warns != 1 {
-		t.Fatalf("warnings = %d, want 1", *warns)
+	if b, _ := os.ReadFile(self); string(b) != "old" {
+		t.Fatalf("binary is %q, want it untouched", b)
 	}
 }
 
