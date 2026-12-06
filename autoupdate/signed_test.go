@@ -71,12 +71,27 @@ func TestCheckAndReexecRefusesManifestWithBadBundle(t *testing.T) {
 	}
 }
 
-// Phase 1: a manifest published before signing (no bundle, no product) still
-// installs, with a warning. This is a new binary moving to, or pinned at, an
-// old release.
-func TestUnsignedManifestStillInstallsInPhase1(t *testing.T) {
-	warns := quietWarnings(t)
+// Aikido 796582132: the channel head (cli/manifest.json) with no bundle is
+// refused before anything is downloaded; whoever controls dist can no
+// longer drop the bundle and name any archive.
+func TestUnsignedChannelManifestIsRefused(t *testing.T) {
+	quietWarnings(t)
 	url := releaseServerAt(t, "/cli/manifest.json", "v1.1.0", []byte("new"))
+	self := writeSelf(t, t.TempDir())
+	if _, err := Prepare(planConfig(url, "v1.0.0", self)); !errors.Is(err, updater.ErrUnsigned) {
+		t.Fatalf("Prepare err = %v, want ErrUnsigned", err)
+	}
+	if b, _ := os.ReadFile(self); string(b) != "old" {
+		t.Fatalf("binary is %q, want it untouched", b)
+	}
+}
+
+// A version's own manifest published before signing began (no bundle, no
+// product) still installs, with a warning: a binary pinned at, or rolled
+// back to, an old release.
+func TestUnsignedPreSigningVersionStillInstalls(t *testing.T) {
+	warns := quietWarnings(t)
+	url := releaseServerAt(t, "/cli/v1.1.0/manifest.json", "v1.1.0", []byte("new"))
 	self := writeSelf(t, t.TempDir())
 	p, err := Prepare(planConfig(url, "v1.0.0", self))
 	if err != nil {
