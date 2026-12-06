@@ -127,3 +127,47 @@ func TestRequiredIgnoresUnsignedCachedDownload(t *testing.T) {
 		t.Fatalf("err = %v, want ErrUnsigned from a fresh manifest read", err)
 	}
 }
+
+// Every channel head ever published was signed, so dist can replay an old
+// one. With Exact (engine update stable/canary, or an update the API
+// pushes) a head older than the running version is refused; only a
+// version's own manifest may take the binary back, and leaving a canary for
+// the release line it came from stays allowed. Signatures are off here: the
+// check is on the version, and a replayed head verifies anyway.
+func TestPrepareExactRefusesAChannelHeadDowngrade(t *testing.T) {
+	quietWarnings(t)
+	prev := updater.Products["engine"]
+	p := prev
+	p.Required = false
+	updater.Products["engine"] = p
+	t.Cleanup(func() { updater.Products["engine"] = prev })
+
+	for _, tc := range []struct {
+		path, manifest, running string
+		refused                 bool
+	}{
+		{"/engine/manifest.json", "v1.21.60", "v1.21.73", true},
+		{"/engine/manifest.json", "v1.20.9", "v1.21.7-canary.1", true},
+		{"/engine/channels/canary.json", "v1.21.70-canary.1", "v1.21.74-canary.3", true},
+		{"/engine/manifest.json", "v1.21.6", "v1.21.7-canary.1", false},
+		{"/engine/manifest.json", "v1.21.74", "v1.21.73", false},
+		{"/engine/v1.21.60/manifest.json", "v1.21.60", "v1.21.73", false},
+	} {
+		t.Run(tc.path+" "+tc.running+"->"+tc.manifest, func(t *testing.T) {
+			url := releaseServerAt(t, tc.path, tc.manifest, []byte("named"))
+			self := writeSelf(t, t.TempDir())
+			cfg := planConfig(url, tc.running, self)
+			cfg.Exact = true
+			plan, err := Prepare(cfg)
+			if tc.refused {
+				if !errors.Is(err, ErrDowngrade) {
+					t.Fatalf("plan = %+v, err = %v; want ErrDowngrade", plan, err)
+				}
+				return
+			}
+			if err != nil || !plan.UpdateAvailable || plan.To != tc.manifest {
+				t.Fatalf("plan = %+v, err = %v; want %s planned", plan, err, tc.manifest)
+			}
+		})
+	}
+}
