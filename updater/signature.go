@@ -13,6 +13,7 @@ import (
 	"github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore-go/pkg/verify"
+	"golang.org/x/mod/semver"
 )
 
 // Release manifests are signed keyless with Sigstore. The release workflow
@@ -98,29 +99,32 @@ type Product struct {
 	// file in whatever archive the manifest names).
 	Name     string
 	Channels []Channel
-	// Required is the rollout switch for this product (see the
-	// *SignatureRequired constants).
+	// Required refuses a manifest with no bundle (ErrUnsigned). A manifest
+	// with a bundle must verify either way: a bad signature, another signer,
+	// the wrong product or channel, or a picked build with no sha256 is
+	// refused. Products ship with it on; tests turn it off.
 	Required bool
+	// SignedSince is the first version whose manifest was published with a
+	// bundle. Only <version>/manifest.json of an older version, which a pin,
+	// rollback or `engine update vX` can still name, is accepted without
+	// one (Warnf reports it). The version is the one in the URL the client
+	// chose, never one the manifest states. Channel heads (manifest.json,
+	// channels/canary.json) always need a bundle.
+	SignedSince string
 }
 
-// The rollout switch, one per product.
-//
-// false (phase 1): a manifest with no bundle is accepted, and Warnf reports
-// it. A manifest with a bundle must verify: a bad signature, another
-// signer, the wrong product or channel, or a picked build with no sha256 is
-// refused.
-//
-// true (phase 2): a manifest with no bundle is refused too (ErrUnsigned).
-//
-// Flip a product's constant once every manifest its released binaries can
-// be pointed at has a bundle that verifies, and the binaries that verify
-// have been out long enough that most installs run them. For the engine
-// that includes channels/canary.json and every <version>/manifest.json a
-// pin, rollback or `engine update vX` can name.
-const (
-	CLISignatureRequired    = false
-	EngineSignatureRequired = false
-)
+// predatesSigning reports whether distPath is the manifest of a version
+// released before p's manifests were signed.
+func (p Product) predatesSigning(distPath string) bool {
+	if p.SignedSince == "" {
+		return false
+	}
+	version, file, ok := strings.Cut(distPath, "/")
+	if !ok || file != "manifest.json" || !semver.IsValid(version) {
+		return false
+	}
+	return semver.Compare(version, p.SignedSince) < 0
+}
 
 const (
 	stableVersion = `^v[0-9]+\.[0-9]+\.[0-9]+$`
@@ -142,7 +146,9 @@ var Products = map[string]Product{
 			Paths:   []string{"manifest.json", VersionSegment + "/manifest.json"},
 			Version: stableVersion,
 		}},
-		Required: CLISignatureRequired,
+		Required: true,
+		// v1.29.8 and earlier were published unsigned.
+		SignedSince: "v1.29.9",
 	},
 	"engine": {
 		Name: "engine",
@@ -157,7 +163,10 @@ var Products = map[string]Product{
 			Paths:   []string{"channels/canary.json", VersionSegment + "/manifest.json"},
 			Version: canaryVersion,
 		}},
-		Required: EngineSignatureRequired,
+		Required: true,
+		// v1.21.66 and v1.21.66-canary.0 and earlier were published
+		// unsigned; v1.21.67-canary.0 was the first signed build.
+		SignedSince: "v1.21.67-canary.0",
 	},
 }
 

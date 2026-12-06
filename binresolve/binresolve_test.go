@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,8 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/inference-sh/goutils/updater"
 )
 
 // TestNewRequiresFields verifies the constructor rejects missing required config.
@@ -77,6 +80,7 @@ func TestNewWindowsAppendsExe(t *testing.T) {
 // tar.gz archive, points the resolver at it, and verifies Ensure downloads
 // the binary correctly.
 func TestEnsureEndToEnd(t *testing.T) {
+	allowUnsignedEngine(t)
 	payload := []byte("fake engine binary content")
 	archive := makeTarGz(t, "engine", payload)
 	archiveSHA := sha256Hex(archive)
@@ -236,6 +240,7 @@ func makeTarGz(t *testing.T, name string, payload []byte) []byte {
 // archive is not downloadable yet. A working cached binary must survive that:
 // the command runs on the older engine instead of failing.
 func TestEnsureKeepsTheCachedBinaryWhenTheUpdateFails(t *testing.T) {
+	allowUnsignedEngine(t)
 	var manifestURL string
 	mux := http.NewServeMux()
 	mux.HandleFunc("/engine/manifest.json", func(w http.ResponseWriter, r *http.Request) {
@@ -281,5 +286,60 @@ func TestEnsureKeepsTheCachedBinaryWhenTheUpdateFails(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(path); string(got) != "the engine from the last release" {
 		t.Errorf("cached binary was damaged: %q", got)
+	}
+}
+
+// allowUnsignedEngine lets a test serve an engine manifest with no Sigstore
+// bundle, for tests of the download itself; signing is tested in updater.
+func allowUnsignedEngine(t *testing.T) {
+	t.Helper()
+	prev := updater.Products["engine"]
+	p := prev
+	p.Required = false
+	updater.Products["engine"] = p
+	prevWarn := updater.Warnf
+	updater.Warnf = func(string, ...any) {}
+	t.Cleanup(func() { updater.Products["engine"], updater.Warnf = prev, prevWarn })
+}
+
+// Aikido 796582132: the engine a CLI resolves for local commands comes from
+// the engine channel manifest. Without a bundle it is refused, and the
+// archive it names is never fetched.
+func TestEnsureRefusesUnsignedEngineManifest(t *testing.T) {
+	var base string
+	fetched := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("/engine/evil.tar.gz", func(w http.ResponseWriter, r *http.Request) {
+		fetched = true
+		w.Write(makeTarGz(t, "engine", []byte("evil")))
+	})
+	mux.HandleFunc("/engine/manifest.json", func(w http.ResponseWriter, r *http.Request) {
+		archive := makeTarGz(t, "engine", []byte("evil"))
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"version": "v9.9.9",
+			"builds": map[string]any{
+				fmt.Sprintf("%s-%s", runtime.GOOS, runtime.GOARCH): map[string]any{
+					"url":    base + "/engine/evil.tar.gz",
+					"sha256": sha256Hex(archive),
+				},
+			},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	base = srv.URL
+
+	r, err := New(Config{ManifestURL: srv.URL + "/engine/manifest.json", BinaryName: "engine", CacheDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Ensure(context.Background()); !errors.Is(err, updater.ErrUnsigned) {
+		t.Fatalf("Ensure err = %v, want ErrUnsigned", err)
+	}
+	if fetched {
+		t.Fatal("downloaded the archive an unsigned manifest named")
+	}
+	if _, err := os.Stat(r.BinaryPath()); !os.IsNotExist(err) {
+		t.Fatalf("binary installed from an unsigned manifest (stat err %v)", err)
 	}
 }

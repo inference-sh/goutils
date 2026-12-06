@@ -135,11 +135,22 @@ func setRequired(t *testing.T, product string, required bool) {
 	t.Cleanup(func() { Products[product] = prev })
 }
 
-func TestRolloutSwitchesStartOff(t *testing.T) {
-	// Phase 1 ships with both off. Flipping one is a deliberate change to
-	// this test as well.
-	if CLISignatureRequired || EngineSignatureRequired {
-		t.Fatal("a product requires signatures; update this test with the rollout")
+// Aikido 796582132: with signatures opt-in, whoever controlled dist could
+// drop the bundle and serve a manifest naming any archive and its digest.
+// Every product requires a signature, and only versions released before
+// signing began may come without one.
+func TestEveryProductRequiresSignatures(t *testing.T) {
+	want := map[string]string{"cli": "v1.29.9", "engine": "v1.21.67-canary.0"}
+	if len(Products) != len(want) {
+		t.Fatalf("products = %v; add the new one here with its first signed version", Products)
+	}
+	for name, p := range Products {
+		if !p.Required {
+			t.Fatalf("product %q accepts unsigned manifests", name)
+		}
+		if p.SignedSince != want[name] {
+			t.Fatalf("product %q SignedSince = %q, want %q", name, p.SignedSince, want[name])
+		}
 	}
 	for name, p := range Products {
 		if p.Name != name || len(p.Channels) == 0 {
@@ -227,34 +238,53 @@ func TestEngineIdentityCannotSignCLI(t *testing.T) {
 	}
 }
 
-func TestUnsignedPhase1WarnsPhase2Refuses(t *testing.T) {
+func TestUnsignedRefusedExceptBeforeSigning(t *testing.T) {
 	newFakeSigstore(t)
 	m := manifestJSON("", "u", goodSHA)
 
-	t.Run("phase 1", func(t *testing.T) {
-		warns := captureWarnings(t)
-		url, hits := serve(t, "/cli/manifest.json", m, nil)
-		info, err := CheckVersion(url, "linux", "amd64", "v1.0.0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if info.Signed || *hits != 1 || len(*warns) != 1 || !strings.Contains((*warns)[0], "not signed") {
-			t.Fatalf("signed=%v bundle fetches=%d warnings=%v", info.Signed, *hits, *warns)
-		}
-	})
-	t.Run("phase 2", func(t *testing.T) {
-		setRequired(t, "cli", true)
-		url, _ := serve(t, "/cli/manifest.json", m, nil)
-		if _, err := CheckVersion(url, "linux", "amd64", "v1.0.0"); !errors.Is(err, ErrUnsigned) {
-			t.Fatalf("err = %v, want ErrUnsigned", err)
-		}
-	})
+	for _, tc := range []struct {
+		path   string
+		accept bool
+	}{
+		{"/cli/manifest.json", false},
+		{"/cli/v1.29.9/manifest.json", false},
+		{"/cli/v1.30.0/manifest.json", false},
+		{"/cli/v1.29.8/manifest.json", true},
+		{"/cli/v1.2.0/manifest.json", true},
+		{"/cli/not-a-version/manifest.json", false},
+		{"/cli/v1.2.0/other.json", false},
+		{"/engine/manifest.json", false},
+		{"/engine/channels/canary.json", false},
+		{"/engine/v1.21.67-canary.0/manifest.json", false},
+		{"/engine/v1.21.67/manifest.json", false},
+		{"/engine/v1.21.66/manifest.json", true},
+		{"/engine/v1.21.66-canary.0/manifest.json", true},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			warns := captureWarnings(t)
+			url, hits := serve(t, tc.path, m, nil)
+			info, err := CheckVersion(url, "linux", "amd64", "v1.0.0")
+			if !tc.accept {
+				if !errors.Is(err, ErrUnsigned) {
+					t.Fatalf("err = %v, want ErrUnsigned", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Signed || *hits != 1 || len(*warns) != 1 || !strings.Contains((*warns)[0], "not signed") {
+				t.Fatalf("signed=%v bundle fetches=%d warnings=%v", info.Signed, *hits, *warns)
+			}
+		})
+	}
+
 	t.Run("required is per product", func(t *testing.T) {
-		setRequired(t, "engine", true)
+		setRequired(t, "cli", false)
 		captureWarnings(t)
 		url, _ := serve(t, "/cli/manifest.json", m, nil)
 		if _, err := CheckVersion(url, "linux", "amd64", "v1.0.0"); err != nil {
-			t.Fatalf("cli refused because engine requires signatures: %v", err)
+			t.Fatalf("cli refused although only engine requires signatures: %v", err)
 		}
 	})
 }
