@@ -30,27 +30,29 @@ const (
 // ErrInvalid wraps every refusal of a token.
 var ErrInvalid = errors.New("invalid remote token")
 
-var kind = nodetoken.Kind{Name: "remote", Prefix: SubjectPrefix, ErrInvalid: ErrInvalid}
+// Kind is the remote's nodetoken kind: what a verifier or signer for
+// remotes is made with.
+var Kind = nodetoken.Kind{Name: "remote", Prefix: SubjectPrefix, ErrInvalid: ErrInvalid}
 
 // Subject is remote id's kid, iss and sub.
-func Subject(remoteID string) string { return kind.Subject(remoteID) }
+func Subject(remoteID string) string { return Kind.Subject(remoteID) }
 
 // RemoteOfSubject is the remote a Subject names.
-func RemoteOfSubject(subject string) (string, bool) { return kind.OfSubject(subject) }
+func RemoteOfSubject(subject string) (string, bool) { return Kind.OfSubject(subject) }
 
 // Sign is remoteID's token for the API at audience (an Origin,
 // nodetoken.Origin), issued at issuedAt and good for MaxTTL.
 func Sign(key ed25519.PrivateKey, remoteID, audience string, issuedAt time.Time) (string, error) {
-	return kind.Sign(key, remoteID, audience, issuedAt)
+	return Kind.Sign(key, remoteID, audience, issuedAt)
 }
 
 // Kid is the remote a token's header names (kid remote:<id>), read without
 // verifying anything: what the API looks the pinned key up by.
-func Kid(token string) (remoteID string, ok bool) { return kind.Kid(token) }
+func Kid(token string) (remoteID string, ok bool) { return Kind.Kid(token) }
 
 // Verify checks that token is remoteID's, signed by key, for one of
 // audiences, and good at now, as nodetoken.Kind.Verify does. Every refusal
 // wraps ErrInvalid.
 func Verify(token string, key ed25519.PublicKey, remoteID string, audiences []string, now time.Time) error {
-	return kind.Verify(token, key, remoteID, audiences, now)
+	return Kind.Verify(token, key, remoteID, audiences, now)
 }
