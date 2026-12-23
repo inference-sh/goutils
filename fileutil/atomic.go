@@ -10,8 +10,11 @@ import (
 // WriteFileAtomic atomically replaces path with what r holds, with mode. It
 // writes a new temp file in path's directory and renames it into place, so
 // an existing file's looser mode is not kept and a symlink at path is
-// replaced rather than followed. The data is synced before the rename, so
-// after a crash path holds either the old content or all of the new.
+// replaced rather than followed. The data is synced before the rename and
+// the directory after it (where directories sync: Unix), so after a crash
+// path holds either the old content or all of the new, and once
+// WriteFileAtomic has returned nil it holds the new. A directory sync that
+// fails is returned with the new content in place.
 func WriteFileAtomic(path string, r io.Reader, mode os.FileMode) error {
 	return writeFileAtomic(path, r, mode, -1, -1)
 }
@@ -62,5 +65,8 @@ func writeFileAtomic(path string, r io.Reader, mode os.FileMode, uid, gid int) e
 		return fmt.Errorf("replace %s: %w", path, err)
 	}
 	ok = true
+	if err := syncDir(filepath.Dir(path)); err != nil {
+		return fmt.Errorf("replace %s: sync its directory: %w", path, err)
+	}
 	return nil
 }
