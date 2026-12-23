@@ -38,14 +38,15 @@ const (
 // ErrInvalid wraps every refusal of a token.
 var ErrInvalid = errors.New("invalid engine token")
 
-// kind is the engine's nodetoken kind.
-var kind = nodetoken.Kind{Name: "engine", Prefix: SubjectPrefix, ErrInvalid: ErrInvalid}
+// Kind is the engine's nodetoken kind: what a verifier or signer for
+// engines is made with.
+var Kind = nodetoken.Kind{Name: "engine", Prefix: SubjectPrefix, ErrInvalid: ErrInvalid}
 
 // Subject is engine id's kid, iss and sub.
-func Subject(engineID string) string { return kind.Subject(engineID) }
+func Subject(engineID string) string { return Kind.Subject(engineID) }
 
 // EngineOfSubject is the engine a Subject names.
-func EngineOfSubject(subject string) (string, bool) { return kind.OfSubject(subject) }
+func EngineOfSubject(subject string) (string, bool) { return Kind.OfSubject(subject) }
 
 // Fingerprint is a short fingerprint of an engine key as it travels (a
 // signing key's EncodePublicKey, an encryption key's PEM): the first eight
@@ -66,18 +67,18 @@ func ParsePublicKey(s string) (ed25519.PublicKey, error) { return nodetoken.Pars
 // Sign is engineID's token for the API at audience (an Origin), issued at
 // issuedAt and good for MaxTTL.
 func Sign(key ed25519.PrivateKey, engineID, audience string, issuedAt time.Time) (string, error) {
-	return kind.Sign(key, engineID, audience, issuedAt)
+	return Kind.Sign(key, engineID, audience, issuedAt)
 }
 
 // Kid is the engine a token's header names (kid engine:<id>), read without
 // verifying anything: what the API looks the pinned key up by. ok is false
 // for anything that is not a JWT naming an engine.
-func Kid(token string) (engineID string, ok bool) { return kind.Kid(token) }
+func Kid(token string) (engineID string, ok bool) { return Kind.Kid(token) }
 
 // Verify checks that token is engineID's, signed by key, for one of
 // audiences, and good at now: EdDSA only, iss and sub engineID's Subject,
 // iat and exp present, exp at most MaxTTL after iat, no leeway. Every
 // refusal is ErrInvalid.
 func Verify(token string, key ed25519.PublicKey, engineID string, audiences []string, now time.Time) error {
-	return kind.Verify(token, key, engineID, audiences, now)
+	return Kind.Verify(token, key, engineID, audiences, now)
 }
