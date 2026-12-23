@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/inference-sh/goutils/enginetoken"
+	"github.com/inference-sh/goutils/nodetoken"
 )
 
 const api = "https://api.example.test"
@@ -71,5 +72,25 @@ func TestKindsDoNotCross(t *testing.T) {
 	}
 	if err := enginetoken.Verify(rem, pub, "x", []string{api}, now); !errors.Is(err, enginetoken.ErrInvalid) {
 		t.Errorf("enginetoken.Verify of a remote token = %v, want enginetoken.ErrInvalid", err)
+	}
+}
+
+// The shared signer signs remote tokens the verifier takes.
+func TestSignerSignsRemoteTokens(t *testing.T) {
+	key, err := nodetoken.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := nodetoken.NewSigner(Kind, key, "rem-1", api+"/v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, _ := nodetoken.ParsePublicKey(key.Public())
+	tok := s.Bearer()
+	if id, ok := Kid(tok); !ok || id != "rem-1" {
+		t.Fatalf("Kid = %q, %v", id, ok)
+	}
+	if err := Verify(tok, pub, "rem-1", []string{api}, time.Now()); err != nil {
+		t.Fatal(err)
 	}
 }
