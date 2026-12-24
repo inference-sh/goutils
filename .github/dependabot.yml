@@ -30,3 +30,15 @@ updates:
         update-types:
           - minor
           - patch
+  # The workflows' actions, pinned by SHA with the tag in a comment, as in
+  # inference-sh/images.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions:
+        patterns:
+          - "*"
