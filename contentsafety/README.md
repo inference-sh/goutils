@@ -8,6 +8,67 @@ Inspects and sanitizes untrusted content. One rule corpus, three verbs:
 - `Check` (and `Scan`, its rules-only half) inspects a tool result on its way
   back to an agent, then asks an optional judge.
 
+Every rule declares the verbs it is precise enough for (`Verb`): `DetectOnly`
+rules report but never rewrite (a phrase match would corrupt a document about
+prompt injection); `CleanSafe` rules match structured, unambiguous formats.
+
+## Rule families
+
+`RuleSet` bit flags (`contentsafety.go`), composed by the caller:
+
+| Family | Matches |
+| --- | --- |
+| `Credentials` | API keys, tokens, private keys, connection strings, the platform's own key format |
+| `Injection` | attempts to override an agent's instructions |
+| `SpecialTokens` | chat-template delimiters that could forge a role boundary |
+| `HiddenContent` | zero-width characters, direction overrides, script in non-visible areas |
+| `Exfiltration` | commands that pipe secrets to a network endpoint |
+| `Destructive` | destructive shell operations |
+| `MeetingSecrets` | passcodes in conference join URLs |
+| `Malicious` | obfuscated payloads, dependency confusion, reconnaissance, path traversal, suspicious downloads |
+| `ActiveHTML` | markup that runs when markdown is rendered with raw HTML (script, frames, event handlers, `javascript:` URLs); code spans and fences are skipped |
+| `SessionTokens` | bare session and invite tokens (two concatenated ULIDs), rewritten only in output shared with other people |
+
+`AllRules` is the first eight. `ActiveHTML`, `SessionTokens` and the
+tool-result families below are opted into by name. Rules live in `rules.go`
+and `credentials.go`; `gitleaks.go` adds gitleaks patterns for live redaction
+(`LiveRedactionPatterns`).
+
+## JSON
+
+`CleanJSON` applies `Clean` to the string values of a decoded JSON document
+and re-serializes it, so no pattern ever spans a delimiter (running patterns
+over serialized bytes can eat a closing quote and leave unparseable output).
+Each value is treated by its field (`ClassifyKey` in `keys.go`):
+
+- `ClassMetadata` (ids, URIs, hashes, cursors, timestamps, enums, schemas) is
+  left intact so programs keep working, except that `SpecialTokens` are still
+  removed.
+- `ClassSecret` (`access_token`, `masked_value` and other names that denote
+  credential material) is redacted whole, whatever the value looks like.
+- `ClassContent`, the default for unknown keys, is cleaned.
+
+Key spellings are folded (`created_at`, `createdAt`, `CreatedAt`).
+`RedactSecretFields` redacts secret fields by text substitution for callers
+that cannot re-encode (recorded HTTP chunks).
+
+Framing third-party text for a model is the `untrusted` package beside this
+one: `Wrap`/`WrapJSON` put content between `EXTERNAL UNTRUSTED CONTENT`
+markers carrying a random nonce, and `Neutralize` replaces any spelling of
+those markers inside the content, and strips chat-template delimiters
+(`SpecialTokens`), so it cannot close the wrapper early.
+
+## Callers
+
+- go/api calls the detectors only through `internal/domain/contentcheck` (an
+  architecture test enforces it). `DetectFile` backs the skill publish and
+  resolve gates (`AllRules`, `internal/domain/knowledge/scanner.go`), agent
+  hook descriptions and the store scan; `Scan`/`Check` back the tool-result
+  guard (`internal/domain/toolguard`, with the judge) and the store's content
+  check. Served skill content is cleaned with `Credentials`, `SpecialTokens`,
+  `MeetingSecrets` and `SessionTokens`.
+- go/cli `cmd/plugin/util.go`: `Clean(…, Credentials)` on hook log lines.
+
 ## Check: tool results
 
 ```go
