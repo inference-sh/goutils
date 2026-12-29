@@ -30,9 +30,10 @@ prompt injection); `CleanSafe` rules match structured, unambiguous formats.
 | `SessionTokens` | bare session and invite tokens (two concatenated ULIDs), rewritten only in output shared with other people |
 
 `AllRules` is the first eight. `ActiveHTML`, `SessionTokens` and the
-tool-result families below are opted into by name. Rules live in `rules.go`
-and `credentials.go`; `gitleaks.go` adds gitleaks patterns for live redaction
-(`LiveRedactionPatterns`).
+tool-result families below are opted into by name. Rules live in `rules.go`,
+`credentials.go`, `activehtml.go` and `toolresult_rules.go`; `gitleaks.go`
+adds gitleaks patterns for live redaction (`LiveRedactionPatterns`), which
+`Redact` applies, replacing each match with `[REDACTED]` and reporting nothing.
 
 ## JSON
 
@@ -53,10 +54,13 @@ Key spellings are folded (`created_at`, `createdAt`, `CreatedAt`).
 that cannot re-encode (recorded HTTP chunks).
 
 Framing third-party text for a model is the `untrusted` package beside this
-one: `Wrap`/`WrapJSON` put content between `EXTERNAL UNTRUSTED CONTENT`
-markers carrying a random nonce, and `Neutralize` replaces any spelling of
-those markers inside the content, and strips chat-template delimiters
-(`SpecialTokens`), so it cannot close the wrapper early.
+one: `Wrap`/`WrapJSON` put content between `<<<EXTERNAL_UNTRUSTED_CONTENT …>>>`
+markers carrying a per-call random nonce, with a security notice telling the
+model to treat it as data. `Neutralize` replaces any spelling of those markers
+inside the content and strips chat-template delimiters (`SpecialTokens`), so
+the content cannot close the wrapper early. `Wrap` is a no-op until
+`SetEnabled(true)`; `WrapWith`/`WrapJSONWith` wrap per call whatever the
+switch says.
 
 ## Callers
 
@@ -66,8 +70,13 @@ those markers inside the content, and strips chat-template delimiters
   hook descriptions and the store scan; `Scan`/`Check` back the tool-result
   guard (`internal/domain/toolguard`, with the judge) and the store's content
   check. Served skill content is cleaned with `Credentials`, `SpecialTokens`,
-  `MeetingSecrets` and `SessionTokens`.
-- go/cli `cmd/plugin/util.go`: `Clean(…, Credentials)` on hook log lines.
+  `MeetingSecrets` and `SessionTokens`. Pure helpers (`Redact`, `ClassifyKey`, the
+  types and constants) are used directly, e.g. by `internal/domain/toolexplain`.
+- go/cli: `cmd/plugin/util.go` runs `Clean(…, Credentials)` on hook log
+  lines; `internal/cassette/scrub.go` scrubs recorded HTTP with `CleanJSON`,
+  `Clean` and `RedactSecretFields` (`Credentials | MeetingSecrets`). The
+  global `--wrap-untrusted` flag (`cmd/root.go`) turns on `untrusted`
+  wrapping for skill, knowledge, artifact and other external output.
 
 ## Check: tool results
 
